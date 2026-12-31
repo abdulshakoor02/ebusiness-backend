@@ -70,10 +70,15 @@ func main() {
 	productRepo := storage.NewMongoProductRepository(db)
 	invoiceRepo := storage.NewMongoInvoiceRepository(db)
 	receiptRepo := storage.NewMongoReceiptRepository(db)
+	ipBlockRepo := storage.NewMongoIPBlockRepository(db)
 
 	tenantService := services.NewTenantService(tenantRepo, userRepo)
 	userService := services.NewUserService(userRepo)
-	authService := services.NewAuthService(userRepo, tenantRepo, countryRepo, cfg)
+	authService := services.NewAuthService(userRepo, tenantRepo, countryRepo, tenantService, cfg)
+	rateLimitService := services.NewRateLimitService(ipBlockRepo, cfg)
+	if err := rateLimitService.LoadActiveBlocks(context.Background()); err != nil {
+		slog.Warn("Failed to load active IP blocks; continuing with empty cache", "error", err)
+	}
 
 	aiClient := ai.NewClient(cfg.AIURL, cfg.AIAPIKey, cfg.AIModel)
 	chatClient := ai.NewChatClient(cfg.AIURL, cfg.AIAPIKey, cfg.AIModel)
@@ -104,9 +109,23 @@ func main() {
 
 	authz := middleware.NewAuthMiddleware(rolePermissionRepo)
 
+	proxyHeader := cfg.ProxyHeader
+	if len(cfg.TrustedProxies) == 0 {
+		// Never trust a client-supplied forwarding header without an explicit
+		// trusted-proxy list, otherwise IPs could be spoofed to bypass limits.
+		proxyHeader = ""
+	}
+
 	app := fiber.New(fiber.Config{
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 10 * time.Second,
+		// Resolve the real client IP behind a reverse proxy when configured.
+		EnableTrustedProxyCheck: len(cfg.TrustedProxies) > 0,
+		TrustedProxies:          cfg.TrustedProxies,
+		ProxyHeader:             proxyHeader,
+		// Validate forwarded IPs and fall back to the socket address when the
+		// proxy header is missing or malformed.
+		EnableIPValidation: true,
 		ErrorHandler: func(c *fiber.Ctx, err error) error {
 			code := fiber.StatusInternalServerError
 			if e, ok := err.(*fiber.Error); ok {
@@ -124,8 +143,11 @@ func main() {
 	app.Get("/swagger/*", swagger.HandlerDefault)
 
 	api := app.Group("/api/v1")
+	api.Use(middleware.RateLimit(rateLimitService))
 
-	api.Post("/auth/login", handler.NewAuthHandler(authService).Login)
+	authHandler := handler.NewAuthHandler(authService)
+	api.Post("/auth/login", authHandler.Login)
+	api.Post("/auth/register", authHandler.Register)
 	api.Get("/health", func(c *fiber.Ctx) error {
 		return c.JSON(fiber.Map{"status": "ok"})
 	})
@@ -162,6 +184,11 @@ func main() {
 	protected.Get("/permissions/roles", authz, permissionHandler.GetAllRoles)
 	protected.Get("/permissions/roles/:role", authz, permissionHandler.GetRolePermissions)
 	protected.Post("/permissions/roles/:role/bulk", authz, permissionHandler.BulkUpdateRolePermissions)
+
+	rateLimitHandler := handler.NewRateLimitHandler(rateLimitService)
+	protected.Get("/security/rate-limits", authz, rateLimitHandler.ListBlocks)
+	protected.Post("/security/rate-limits/block", authz, rateLimitHandler.BlockIP)
+	protected.Post("/security/rate-limits/:ip/unblock", authz, rateLimitHandler.UnblockIP)
 
 	tenantHandler := handler.NewTenantHandler(tenantService)
 	protected.Post("/tenants", authz, tenantHandler.RegisterTenant)

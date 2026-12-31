@@ -23,6 +23,12 @@ func NewTenantService(tenantRepo ports.TenantRepository, userRepo ports.UserRepo
 }
 
 func (s *TenantService) RegisterTenant(ctx context.Context, req ports.CreateTenantRequest) (*domain.Tenant, *domain.User, error) {
+	// Login resolves users by email globally, so two accounts sharing an email
+	// would make sign-in ambiguous. Reject duplicates before creating anything.
+	if _, err := s.userRepo.GetByEmail(ctx, req.AdminUser.Email); err == nil {
+		return nil, nil, ports.ErrEmailAlreadyRegistered
+	}
+
 	tenant := domain.NewTenant(req.Name, req.Email)
 	tenant.LogoURL = req.LogoURL
 	tenant.StampURL = req.StampURL
@@ -58,6 +64,9 @@ func (s *TenantService) RegisterTenant(ctx context.Context, req ports.CreateTena
 		"admin",
 	)
 	if err := s.userRepo.Create(ctx, user); err != nil {
+		// Do not leave an orphan tenant behind when the admin user could not
+		// be created (e.g. a duplicate email race).
+		_ = s.tenantRepo.Delete(ctx, tenant.ID)
 		return nil, nil, err
 	}
 

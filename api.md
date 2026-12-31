@@ -190,6 +190,33 @@ The system supports **row-level security** via permission rules. Each permission
 
 ---
 
+### Tenant Signup
+**Endpoint:** `POST /auth/register`
+**Auth Required:** No
+
+Public self-service signup. Creates a new tenant and its first user with the
+`admin` role, then returns a login response so the new admin can be signed in
+immediately.
+
+**Request:**
+```json
+{
+  "company_name": "Acme Corp",
+  "name": "Jane Doe",
+  "email": "jane@acme.com",
+  "mobile": "+1234567890",
+  "password": "secretpassword"
+}
+```
+
+**Response (201 Created):** Same shape as `POST /auth/login`.
+
+**Errors:**
+- `400` — missing/invalid fields or password shorter than 6 characters.
+- `409` — the email is already registered.
+
+---
+
 ## 1.5. User Tenant
 
 *Endpoints for the currently authenticated user to view their own tenant information.*
@@ -295,6 +322,91 @@ The system supports **row-level security** via permission rules. Each permission
   "error": "unauthorized"
 }
 ```
+
+---
+
+## 1.6. Rate Limiting & IP Blacklist
+
+Every `/api/v1/*` request is rate limited per client IP. The limit is
+**10 requests per second** using a sliding one-second window. Exceeding the
+limit immediately blacklists the IP for at least **6 hours**; blocked requests
+receive `429 Too Many Requests` with a `Retry-After` header and:
+
+```json
+{
+  "error": "Too many requests. Your IP address has been temporarily blocked.",
+  "retry_after_seconds": 21600
+}
+```
+
+The client IP is resolved from `X-Forwarded-For` only when the request comes
+from a trusted proxy (`TRUSTED_PROXIES`, default `127.0.0.1,::1`). Override
+with the `TRUSTED_PROXIES` and `PROXY_HEADER` environment variables. Rate limit
+settings are configured with `RATE_LIMIT_RPS` (max 10) and
+`RATE_LIMIT_BLOCK_HOURS` (minimum 6).
+
+### List Blocks, Settings & Stats (superadmin)
+**Endpoint:** `GET /security/rate-limits`
+**Auth Required:** JWT + RBAC: superadmin (`can_view_rate-limits`)
+
+Query params: `search`, `status` (`active`, `expired`, `unblocked`), `limit`, `offset`.
+
+**Response (200 OK):**
+```json
+{
+  "data": [
+    {
+      "id": "60a7e...",
+      "ip": "203.0.113.50",
+      "reason": "Exceeded rate limit: more than 10 requests per second",
+      "requests_per_second": 11,
+      "blocked_by": "system",
+      "blocked_at": "2026-02-15T10:00:00Z",
+      "blocked_until": "2026-02-15T16:00:00Z",
+      "active": true
+    }
+  ],
+  "total": 1,
+  "offset": 0,
+  "limit": 10,
+  "settings": {
+    "requests_per_second": 10,
+    "window_seconds": 1,
+    "block_duration_hours": 6,
+    "min_block_duration_hours": 6
+  },
+  "stats": {
+    "active_blocks": 1,
+    "total_blocks": 1,
+    "blocked_requests": 3,
+    "total_requests": 18,
+    "tracked_ips": 4
+  }
+}
+```
+
+### Manually Block an IP (superadmin)
+**Endpoint:** `POST /security/rate-limits/block`
+**Auth Required:** JWT + RBAC: superadmin (`can_block_rate-limits`)
+
+```json
+{
+  "ip": "203.0.113.70",
+  "reason": "Suspicious traffic",
+  "duration_hours": 12
+}
+```
+
+`duration_hours` defaults to the configured block duration and must be at
+least 6. Returns `201 Created` with the block record, `409` if the IP is
+already blocked.
+
+### Unblock an IP (superadmin)
+**Endpoint:** `POST /security/rate-limits/:ip/unblock`
+**Auth Required:** JWT + RBAC: superadmin (`can_unblock_rate-limits`)
+
+Returns `200 OK` with `{"message": "IP address unblocked", "ip": "..."}` or
+`404` when the IP is not currently blocked.
 
 ---
 

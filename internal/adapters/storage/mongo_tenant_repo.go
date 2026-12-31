@@ -27,6 +27,11 @@ func (r *MongoTenantRepository) Create(ctx context.Context, tenant *domain.Tenan
 	return err
 }
 
+func (r *MongoTenantRepository) Delete(ctx context.Context, id primitive.ObjectID) error {
+	_, err := r.collection.DeleteOne(ctx, bson.M{"_id": id})
+	return err
+}
+
 func (r *MongoTenantRepository) GetByID(ctx context.Context, id primitive.ObjectID) (*domain.Tenant, error) {
 	var tenant domain.Tenant
 	err := r.collection.FindOne(ctx, bson.M{"_id": id}).Decode(&tenant)

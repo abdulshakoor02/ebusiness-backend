@@ -190,6 +190,33 @@ The system supports **row-level security** via permission rules. Each permission
 
 ---
 
+### Tenant Signup
+**Endpoint:** `POST /auth/register`
+**Auth Required:** No
+
+Public self-service signup. Creates a new tenant and its first user with the
+`admin` role, then returns a login response so the new admin can be signed in
+immediately.
+
+**Request:**
+```json
+{
+  "company_name": "Acme Corp",
+  "name": "Jane Doe",
+  "email": "jane@acme.com",
+  "mobile": "+1234567890",
+  "password": "secretpassword"
+}
+```
+
+**Response (201 Created):** Same shape as `POST /auth/login`.
+
+**Errors:**
+- `400` — missing/invalid fields or password shorter than 6 characters.
+- `409` — the email is already registered.
+
+---
+
 ## 1.5. User Tenant
 
 *Endpoints for the currently authenticated user to view their own tenant information.*

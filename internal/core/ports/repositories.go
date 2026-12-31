@@ -10,6 +10,7 @@ import (
 
 type TenantRepository interface {
 	Create(ctx context.Context, tenant *domain.Tenant) error
+	Delete(ctx context.Context, id primitive.ObjectID) error
 	GetByID(ctx context.Context, id primitive.ObjectID) (*domain.Tenant, error)
 	List(ctx context.Context, filter interface{}, offset, limit int64) ([]*domain.Tenant, int64, error)
 	Update(ctx context.Context, tenant *domain.Tenant) error

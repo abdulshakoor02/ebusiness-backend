@@ -73,7 +73,7 @@ func main() {
 
 	tenantService := services.NewTenantService(tenantRepo, userRepo)
 	userService := services.NewUserService(userRepo)
-	authService := services.NewAuthService(userRepo, tenantRepo, countryRepo, cfg)
+	authService := services.NewAuthService(userRepo, tenantRepo, countryRepo, tenantService, cfg)
 
 	aiClient := ai.NewClient(cfg.AIURL, cfg.AIAPIKey, cfg.AIModel)
 	chatClient := ai.NewChatClient(cfg.AIURL, cfg.AIAPIKey, cfg.AIModel)
@@ -125,7 +125,9 @@ func main() {
 
 	api := app.Group("/api/v1")
 
-	api.Post("/auth/login", handler.NewAuthHandler(authService).Login)
+	authHandler := handler.NewAuthHandler(authService)
+	api.Post("/auth/login", authHandler.Login)
+	api.Post("/auth/register", authHandler.Register)
 	api.Get("/health", func(c *fiber.Ctx) error {
 		return c.JSON(fiber.Map{"status": "ok"})
 	})

@@ -2,6 +2,7 @@ package ports
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/abdulshakoor02/goCrmBackend/internal/core/domain"
@@ -56,6 +57,32 @@ type LoginResponse struct {
 	Currency string       `json:"currency,omitempty"`
 }
 
+// RegisterRequest is the public self-signup payload: it creates a new tenant
+// together with its first admin user.
+type RegisterRequest struct {
+	CompanyName string `json:"company_name"`
+	Name        string `json:"name"`
+	Email       string `json:"email"`
+	Mobile      string `json:"mobile"`
+	Password    string `json:"password"`
+}
+
+// ValidationError marks user-supplied input as invalid (HTTP 400).
+type ValidationError struct {
+	Message string
+}
+
+func (e *ValidationError) Error() string { return e.Message }
+
+// NewValidationError builds a ValidationError with the given message.
+func NewValidationError(message string) error {
+	return &ValidationError{Message: message}
+}
+
+// ErrEmailAlreadyRegistered is returned when the requested signup email is
+// already used by an existing user (HTTP 409).
+var ErrEmailAlreadyRegistered = errors.New("an account with this email already exists")
+
 type FilterRequest struct {
 	Filters map[string]interface{} `json:"filters"`
 	Search  string                 `json:"search"`
@@ -80,6 +107,7 @@ type UserService interface {
 
 type AuthService interface {
 	Login(ctx context.Context, req LoginRequest) (*LoginResponse, error)
+	Register(ctx context.Context, req RegisterRequest) (*LoginResponse, error)
 }
 
 type AddPermissionRequest struct {

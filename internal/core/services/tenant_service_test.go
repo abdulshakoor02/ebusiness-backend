@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/abdulshakoor02/goCrmBackend/internal/core/domain"
@@ -18,6 +19,11 @@ type MockTenantRepo struct {
 
 func (m *MockTenantRepo) Create(ctx context.Context, tenant *domain.Tenant) error {
 	args := m.Called(ctx, tenant)
+	return args.Error(0)
+}
+
+func (m *MockTenantRepo) Delete(ctx context.Context, id primitive.ObjectID) error {
+	args := m.Called(ctx, id)
 	return args.Error(0)
 }
 
@@ -86,6 +92,7 @@ func TestRegisterTenant(t *testing.T) {
 	}
 
 	// Expectations
+	mockUserRepo.On("GetByEmail", mock.Anything, req.AdminUser.Email).Return(nil, errors.New("user not found"))
 	mockTenantRepo.On("Create", mock.Anything, mock.AnythingOfType("*domain.Tenant")).Return(nil)
 	mockUserRepo.On("Create", mock.Anything, mock.AnythingOfType("*domain.User")).Return(nil)
 
@@ -101,6 +108,61 @@ func TestRegisterTenant(t *testing.T) {
 	assert.Equal(t, tenant.ID, user.TenantID)
 	assert.Equal(t, "admin", user.Role)
 
+	mockTenantRepo.AssertExpectations(t)
+	mockUserRepo.AssertExpectations(t)
+}
+
+func TestRegisterTenant_DuplicateEmail(t *testing.T) {
+	mockTenantRepo := new(MockTenantRepo)
+	mockUserRepo := new(MockUserRepo)
+	service := NewTenantService(mockTenantRepo, mockUserRepo)
+
+	req := ports.CreateTenantRequest{
+		Name:  "Acme Corp",
+		Email: "contact@acme.com",
+		AdminUser: ports.CreateUserRequest{
+			Name:     "Alice Admin",
+			Email:    "alice@acme.com",
+			Password: "securepassword",
+		},
+	}
+
+	mockUserRepo.On("GetByEmail", mock.Anything, req.AdminUser.Email).Return(&domain.User{}, nil)
+
+	tenant, user, err := service.RegisterTenant(context.Background(), req)
+
+	assert.Nil(t, tenant)
+	assert.Nil(t, user)
+	assert.ErrorIs(t, err, ports.ErrEmailAlreadyRegistered)
+	mockTenantRepo.AssertNotCalled(t, "Create", mock.Anything, mock.Anything)
+	mockUserRepo.AssertNotCalled(t, "Create", mock.Anything, mock.Anything)
+}
+
+func TestRegisterTenant_RollsBackTenantWhenUserCreateFails(t *testing.T) {
+	mockTenantRepo := new(MockTenantRepo)
+	mockUserRepo := new(MockUserRepo)
+	service := NewTenantService(mockTenantRepo, mockUserRepo)
+
+	req := ports.CreateTenantRequest{
+		Name:  "Acme Corp",
+		Email: "contact@acme.com",
+		AdminUser: ports.CreateUserRequest{
+			Name:     "Alice Admin",
+			Email:    "alice@acme.com",
+			Password: "securepassword",
+		},
+	}
+
+	mockUserRepo.On("GetByEmail", mock.Anything, req.AdminUser.Email).Return(nil, errors.New("user not found"))
+	mockTenantRepo.On("Create", mock.Anything, mock.AnythingOfType("*domain.Tenant")).Return(nil)
+	mockUserRepo.On("Create", mock.Anything, mock.AnythingOfType("*domain.User")).Return(errors.New("duplicate key"))
+	mockTenantRepo.On("Delete", mock.Anything, mock.AnythingOfType("primitive.ObjectID")).Return(nil)
+
+	tenant, user, err := service.RegisterTenant(context.Background(), req)
+
+	assert.Nil(t, tenant)
+	assert.Nil(t, user)
+	assert.Error(t, err)
 	mockTenantRepo.AssertExpectations(t)
 	mockUserRepo.AssertExpectations(t)
 }

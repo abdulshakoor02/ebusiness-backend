@@ -27,6 +27,11 @@ func RunMigrations(ctx context.Context, db *mongo.Database, cfg *config.Config) 
 		return err
 	}
 
+	if err := ensureIPBlockIndexes(ctx, db.Collection("ip_blocks")); err != nil {
+		slog.Error("Failed to apply IP block indexes", "error", err)
+		return err
+	}
+
 	if err := ensureDashboardIndexes(ctx, db); err != nil {
 		slog.Error("Failed to apply dashboard indexes", "error", err)
 		return err
@@ -148,6 +153,25 @@ func ensureLeadIndexes(ctx context.Context, collection *mongo.Collection) error 
 	return err
 }
 
+func ensureIPBlockIndexes(ctx context.Context, collection *mongo.Collection) error {
+	indexes := []mongo.IndexModel{
+		{
+			Keys:    bson.D{{Key: "blocked_at", Value: -1}},
+			Options: options.Index().SetName("blocked_at_desc"),
+		},
+		{
+			Keys:    bson.D{{Key: "ip", Value: 1}, {Key: "blocked_at", Value: -1}},
+			Options: options.Index().SetName("ip_blocked_at_desc"),
+		},
+		{
+			Keys:    bson.D{{Key: "blocked_until", Value: 1}},
+			Options: options.Index().SetName("blocked_until"),
+		},
+	}
+	_, err := collection.Indexes().CreateMany(ctx, indexes)
+	return err
+}
+
 // seedPermissionRules seeds the database with system permission rules (incremental - adds new rules if they don't exist)
 func seedPermissionRules(ctx context.Context, collection *mongo.Collection) error {
 	slog.Info("Seeding system permission rules (incremental)...")
@@ -165,6 +189,15 @@ func seedPermissionRules(ctx context.Context, collection *mongo.Collection) erro
 	tenantList := domain.NewPermissionRule("tenants", "Tenant Management", "list", "List Tenants", "/api/v1/tenants/list", "POST", "List all tenants", true)
 	tenantList.RequiresRole = "superadmin"
 
+	rateLimitView := domain.NewPermissionRule("rate-limits", "Rate Limiting", "view", "View Rate Limits", "/api/v1/security/rate-limits", "GET", "View rate limit settings, stats, and blocked IPs", true)
+	rateLimitView.RequiresRole = "superadmin"
+
+	rateLimitBlock := domain.NewPermissionRule("rate-limits", "Rate Limiting", "block", "Block IP Address", "/api/v1/security/rate-limits/block", "POST", "Manually block an IP address", true)
+	rateLimitBlock.RequiresRole = "superadmin"
+
+	rateLimitUnblock := domain.NewPermissionRule("rate-limits", "Rate Limiting", "unblock", "Unblock IP Address", "/api/v1/security/rate-limits/:ip/unblock", "POST", "Remove an IP address from the blacklist", true)
+	rateLimitUnblock.RequiresRole = "superadmin"
+
 	// User Tenant View (for admin and user roles to view their own tenant)
 	userTenantView := domain.NewPermissionRule("user-tenants", "User Tenant View", "view", "View Own Tenant", "/api/v1/user/tenant", "GET", "View current user's tenant", true)
 
@@ -177,6 +210,11 @@ func seedPermissionRules(ctx context.Context, collection *mongo.Collection) erro
 		*tenantUpdate,
 		*tenantCreate,
 		*tenantList,
+
+		// Rate Limiting (superadmin only)
+		*rateLimitView,
+		*rateLimitBlock,
+		*rateLimitUnblock,
 
 		// User Tenant View
 		*userTenantView,
@@ -361,6 +399,11 @@ func seedRolePermissions(ctx context.Context, rolePermsCollection, permRulesColl
 		{role: "superadmin", resource: "tenants", action: "update"},
 		{role: "superadmin", resource: "tenants", action: "create"},
 		{role: "superadmin", resource: "tenants", action: "list"},
+
+		// Rate Limiting (superadmin only)
+		{role: "superadmin", resource: "rate-limits", action: "view"},
+		{role: "superadmin", resource: "rate-limits", action: "block"},
+		{role: "superadmin", resource: "rate-limits", action: "unblock"},
 
 		// Admin permissions (unscoped — admin sees all data)
 		{role: "admin", resource: "users", action: "create"},
